@@ -1,0 +1,5 @@
+CompileFlags:
+  Add:
+    - -Xpreprocessor
+    - -fopenmp
+    - -I/opt/homebrew/opt/libomp/include
