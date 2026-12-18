@@ -1,12 +1,16 @@
+// mm sequential, druga wersja modyfikacja mm parallel i dodanie drugiej
+// macierzy multiply sequential i multiply parallel wykonanie mnozenie maciezy
+// sekwencyjnie i drugie mnozenie rownolegle
+
+#include <omp.h>
 #include <stdio.h>
 #include <stdlib.h>
 
-
 int SIZE;
 
-#define _first_(i,j) first[ (j)*SIZE + (i) ]
-#define _second_(i,j) second[ (j)*SIZE + (i) ]
-#define _multiply_(i,j) multiply[ (j)*SIZE + (i) ]
+#define _first_(i, j) first[(j) * SIZE + (i)]
+#define _second_(i, j) second[(j) * SIZE + (i)]
+#define _multiply_(i, j) multiply[(j) * SIZE + (i)]
 
 #include <sys/time.h>
 #include <time.h>
@@ -15,87 +19,117 @@ static double gtod_ref_time_sec = 0.0;
 
 /* Adapted from the bl2_clock() routine in the BLIS library */
 
-double dclock()
-{
-  double         the_time, norm_sec;
+double dclock() {
+  double the_time, norm_sec;
   struct timeval tv;
-  gettimeofday( &tv, NULL );
-  if ( gtod_ref_time_sec == 0.0 )
-    gtod_ref_time_sec = ( double ) tv.tv_sec;
-  norm_sec = ( double ) tv.tv_sec - gtod_ref_time_sec;
+  gettimeofday(&tv, NULL);
+  if (gtod_ref_time_sec == 0.0)
+    gtod_ref_time_sec = (double)tv.tv_sec;
+  norm_sec = (double)tv.tv_sec - gtod_ref_time_sec;
   the_time = norm_sec + tv.tv_usec * 1.0e-6;
   return the_time;
 }
 
-int mm(double * first, double * second, double * multiply)
-{
-  register unsigned int i,j,k;
+int mm_parallel(double *first, double *second, double *multiply) {
+  unsigned int i, j, k;
   double sum = 0;
 
-  for (i = 0; i < SIZE; i++) { //rows in multiply
-    for (j = 0; j < SIZE; j++) { //columns in multiply
+#pragma omp parallel for collapse(2) private(i, j, k, sum)                     \
+    shared(first, second, multiply, SIZE)
+  for (i = 0; i < SIZE; i++) {   // rows in multiply
+    for (j = 0; j < SIZE; j++) { // columns in multiply
       sum = 0;
-      for (k = 0; k < SIZE; k++) { //columns in first and rows in second
-            sum = sum + _first_(i,k)*_second_(k,j);
-          }
-      _multiply_(i,j) = sum;
+      for (k = 0; k < SIZE; k++) { // columns in first and rows in second
+        sum = sum + _first_(i, k) * _second_(k, j);
+      }
+      _multiply_(i, j) = sum;
     }
   }
   return 0;
 }
 
-int main( int argc, const char* argv[] )
-{
-  int i,j,iret;
-  double ** first;
-  double ** second;
-  double ** multiply;
+int mm_sequential(double *first, double *second, double *multiply) {
+  register unsigned int i, j, k;
+  double sum = 0;
 
-  double * first_;
-  double * second_;
-  double * multiply_;
+  for (i = 0; i < SIZE; i++) {   // rows in multiply
+    for (j = 0; j < SIZE; j++) { // columns in multiply
+      sum = 0;
+      for (k = 0; k < SIZE; k++) { // columns in first and rows in second
+        sum = sum + _first_(i, k) * _second_(k, j);
+      }
+      _multiply_(i, j) = sum;
+    }
+  }
+  return 0;
+}
 
-  double dtime;
+int main(int argc, const char *argv[]) {
+  int i, j, iret;
+  double **first;
+  double **second;
+  double **multiply_seq;
+  double **multiply_par;
+
+  double *first_;
+  double *second_;
+  double *multiply_seq_;
+  double *multiply_par_;
+
+  double dtime_seq;
+  double dtime_par;
 
   SIZE = 1000;
 
-  first_ = (double*) malloc(SIZE*SIZE*sizeof(double));
-  second_ = (double*) malloc(SIZE*SIZE*sizeof(double));
-  multiply_ = (double*) malloc(SIZE*SIZE*sizeof(double));
+  first_ = (double *)malloc(SIZE * SIZE * sizeof(double));
+  second_ = (double *)malloc(SIZE * SIZE * sizeof(double));
+  multiply_seq_ = (double *)malloc(SIZE * SIZE * sizeof(double));
+  multiply_par_ = (double *)malloc(SIZE * SIZE * sizeof(double));
 
-  first = (double**) malloc(SIZE*sizeof(double*));
-  second = (double**) malloc(SIZE*sizeof(double*));
-  multiply = (double**) malloc(SIZE*sizeof(double*));
+  first = (double **)malloc(SIZE * sizeof(double *));
+  second = (double **)malloc(SIZE * sizeof(double *));
+  multiply_seq = (double **)malloc(SIZE * sizeof(double *));
+  multiply_par = (double **)malloc(SIZE * sizeof(double *));
 
   for (i = 0; i < SIZE; i++) {
-    first[i] = first_ + i*SIZE;
-    second[i] = second_ + i*SIZE;
-    multiply[i] = multiply_ + i*SIZE;
+    first[i] = first_ + i * SIZE;
+    second[i] = second_ + i * SIZE;
+    multiply_seq[i] = multiply_seq_ + i * SIZE;
+    multiply_par[i] = multiply_par_ + i * SIZE;
   }
 
-  for (i = 0; i < SIZE; i++) { //rows in first
-    for (j = 0; j < SIZE; j++) { //columns in first
-      first[i][j]=i+j;
-      second[i][j]=i-j;
+  for (i = 0; i < SIZE; i++) {   // rows in first
+    for (j = 0; j < SIZE; j++) { // columns in first
+      first[i][j] = i + j;
+      second[i][j] = i - j;
     }
   }
 
-  dtime = dclock();
+  // seq
+  dtime_seq = dclock();
+  iret = mm_sequential(first_, second_, multiply_seq_);
+  dtime_seq = dclock() - dtime_seq;
+  printf("Time sequential: %le \n", dtime_seq);
 
-  iret=mm(first_,second_,multiply_);
+  // par
+  dtime_par = dclock();
+  iret = mm_parallel(first_, second_, multiply_par_);
+  dtime_par = dclock() - dtime_par;
+  printf("Time parallel: %le \n", dtime_par);
 
-  dtime = dclock()-dtime;
-  printf( "Time: %le \n", dtime);
+  printf("speedup: %f \n", dtime_seq / dtime_par);
 
-  fflush( stdout );
+  fflush(stdout);
 
   free(first_);
   free(second_);
-  free(multiply_);
+  free(multiply_seq_);
+  free(multiply_par_);
 
   free(first);
   free(second);
-  free(multiply);
+  free(multiply_seq);
+  free(multiply_par);
 
   return iret;
 }
