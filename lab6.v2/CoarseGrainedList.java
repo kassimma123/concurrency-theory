@@ -1,88 +1,116 @@
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 
-public class CoarseGrainedList {
+public class CoarseGrainedList<E> implements ConcurrentList<E> {
 
-    private static class Node {
-        int item;
-        Node next;
+    private static class Node<E> {
+        E item;
+        Node<E> next;
 
-        Node(int item) {
+        Node(E item) {
             this.item = item;
             this.next = null;
         }
     }
 
     private final Lock lock = new ReentrantLock();
-    private final Node head;
+    private final Node<E> head;
+    private final long costNanos;
 
     public CoarseGrainedList() {
-        // tworzenie wartowników
-        this.head = new Node(Integer.MIN_VALUE);
-        this.head.next = new Node(Integer.MAX_VALUE);
+        this(0);
     }
 
-    //czy nalezy 
-    public boolean contains(int item){
+    public CoarseGrainedList(long costNanos) {
+        this.head = new Node<>(null);
+        this.costNanos = costNanos;
+    }
+
+    private void simulateCost() {
+        if (costNanos <= 0)
+            return;
+        long end = System.nanoTime() + costNanos;
+        while (System.nanoTime() < end) {
+            Thread.onSpinWait();
+        }
+    }
+
+    @Override
+    public boolean contains(E x) {
+        if (x == null)
+            throw new NullPointerException("Null elements are not allowed");
         lock.lock();
-        try{
-            Node curr = head.next;
-            while (curr.item < item){
+        try {
+            Node<E> curr = head.next;
+            while (curr != null) {
+                simulateCost();
+                if (x.equals(curr.item)) {
+                    return true;
+                }
                 curr = curr.next;
             }
-            return curr.item == item;
+            return false;
         } finally {
             lock.unlock();
         }
     }
 
-    //dodawanie
-    public boolean add(int item){
+    @Override
+    public boolean add(E x) {
+        if (x == null)
+            throw new NullPointerException("Null elements are not allowed");
         lock.lock();
-        try{
-            Node pred = head;
-            Node curr = head.next;
+        try {
+            Node<E> pred = head;
+            while (pred.next != null) {
+                pred = pred.next;
+            }
+            simulateCost();
+            pred.next = new Node<>(x);
+            return true;
+        } finally {
+            lock.unlock();
+        }
+    }
 
-            while (item > curr.item){
+    @Override
+    public boolean remove(E x) {
+        if (x == null)
+            throw new NullPointerException("Null elements are not allowed");
+        lock.lock();
+        try {
+            Node<E> pred = head;
+            Node<E> curr = head.next;
+            while (curr != null) {
+                simulateCost();
+                if (x.equals(curr.item)) {
+                    pred.next = curr.next;
+                    return true;
+                }
                 pred = curr;
                 curr = curr.next;
             }
-
-            if (item == curr.item){
-                return false;
-            }else{
-                Node newNode = new Node(item);
-                pred.next = newNode;
-                newNode.next = curr;
-                return true;
-            }
-        }finally{
-           lock.unlock(); 
+            return false;
+        } finally {
+            lock.unlock();
         }
-
     }
 
-    //usuwanie
-    public boolean remove(int item){
+    // Metoda pomocnicza tylko do testów (po zakończeniu operacji współbieżnych)
+    public List<E> snapshot() {
         lock.lock();
-        try{
-            Node curr = head.next;
-            Node pred = head;
-            
-            while (item > curr.item){
-                pred = curr;
-                curr = curr.next; 
+        try {
+            List<E> result = new ArrayList<>();
+            Node<E> curr = head.next;
+            while (curr != null) {
+                result.add(curr.item);
+                curr = curr.next;
             }
-
-            if (item == curr.item){
-                pred.next = curr.next;
-                return true;
-            }else{
-                return false;
-            }
-        }finally{
-            lock.unlock(); 
+            return result;
+        } finally {
+            lock.unlock();
         }
     }
-
 }

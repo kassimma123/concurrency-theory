@@ -1,118 +1,142 @@
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 
-public class FineGrainedList {
+public class FineGrainedList<E> implements ConcurrentList<E> {
 
-    private static class Node {
-        int item;
-        Node next;
+    private static class Node<E> {
+        E item;
+        Node<E> next;
         final Lock lock = new ReentrantLock();
 
-        Node(int item) {
+        Node(E item) {
             this.item = item;
             this.next = null;
         }
-        void lock(){lock.lock();}
-        void unlock(){lock.unlock();}
+
+        void lock() {
+            lock.lock();
+        }
+
+        void unlock() {
+            lock.unlock();
+        }
     }
 
-    private final Node head;
+    private final Node<E> head;
+    private final long costNanos;
 
     public FineGrainedList() {
-        // tworzenie wartowników
-        this.head = new Node(Integer.MIN_VALUE);
-        this.head.next = new Node(Integer.MAX_VALUE);
+        this(0);
     }
 
-    // czy nalezy
-    public boolean contains(int item) {
-        Node curr = head;
+    public FineGrainedList(long costNanos) {
+        this.head = new Node<>(null);
+        this.costNanos = costNanos;
+    }
 
-        try {
-            
-            curr.lock();
-            while (curr.item < item) {
-                curr.next.lock();
-                curr.unlock();
-                curr = curr.next;
-            }
-
-            return curr.item == item;
-        } finally {
-            curr.unlock();
+    private void simulateCost() {
+        if (costNanos <= 0)
+            return;
+        long end = System.nanoTime() + costNanos;
+        while (System.nanoTime() < end) {
+            Thread.onSpinWait();
         }
     }
 
-    // dodawanie
-    public boolean add(int item) {
-        head.lock();
-        Node pred = head;
-
+    @Override
+    public boolean contains(E x) {
+        if (x == null)
+            throw new NullPointerException("Null elements are not allowed");
+        Node<E> pred = head;
+        pred.lock();
         try {
-
-            Node curr = pred.next;
-            curr.lock();
-
-            try{
-                
-                while (item > curr.item) {
-
+            Node<E> curr = pred.next;
+            while (curr != null) {
+                curr.lock();
                 pred.unlock();
                 pred = curr;
                 curr = curr.next;
-                curr.lock();
-                }
-
-                if (item == curr.item) {
-                    return false;
-                } else {
-
-                    Node newNode = new Node(item);
-                    pred.next = newNode;
-                    newNode.next = curr;
+                simulateCost();
+                if (x.equals(pred.item)) {
                     return true;
-
                 }
-            } finally {
-                curr.unlock();
             }
-        }finally{
+            return false;
+        } finally {
             pred.unlock();
         }
-}
+    }
 
-    // usuwanie
-    public boolean remove(int item) {
-        head.lock();
-        Node pred = head;
-
+    @Override
+    public boolean add(E x) {
+        if (x == null)
+            throw new NullPointerException("Null elements are not allowed");
+        Node<E> pred = head;
+        pred.lock();
         try {
-
-            Node curr = pred.next;
-            curr.lock();
-
-            try{
-                
-                while (item > curr.item) {
-
+            Node<E> curr = pred.next;
+            while (curr != null) {
+                curr.lock();
                 pred.unlock();
                 pred = curr;
                 curr = curr.next;
-                curr.lock();
-                }
+            }
+            simulateCost();
+            pred.next = new Node<>(x);
+            return true;
+        } finally {
+            pred.unlock();
+        }
+    }
 
-                if (item == curr.item) {
+    @Override
+    public boolean remove(E x) {
+        if (x == null)
+            throw new NullPointerException("Null elements are not allowed");
+        Node<E> pred = head;
+        pred.lock();
+        Node<E> curr = null;
+        try {
+            curr = pred.next;
+            while (curr != null) {
+                curr.lock();
+                simulateCost();
+                if (x.equals(curr.item)) {
                     pred.next = curr.next;
                     return true;
-                } else {
-                    return false;
                 }
-            } finally {
+                pred.unlock();
+                pred = curr;
+                curr = curr.next;
+            }
+            return false;
+        } finally {
+            if (curr != null) {
                 curr.unlock();
             }
-        }finally{
             pred.unlock();
-        }  
+        }
     }
 
+    // Metoda pomocnicza tylko do testów (po zakończeniu operacji współbieżnych)
+    public List<E> snapshot() {
+        List<E> result = new ArrayList<>();
+        Node<E> pred = head;
+        pred.lock();
+        try {
+            Node<E> curr = pred.next;
+            while (curr != null) {
+                curr.lock();
+                pred.unlock();
+                pred = curr;
+                curr = curr.next;
+                result.add(pred.item);
+            }
+            return result;
+        } finally {
+            pred.unlock();
+        }
+    }
 }
